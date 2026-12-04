@@ -10,6 +10,9 @@ on:
   push:
     branches: [trunk]
 
+permissions:
+  contents: read
+
 concurrency:
   group: forgejo-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -38,13 +41,16 @@ jobs:
           persist-credentials: false
       - run: .forgejo/scripts/setup.sh base node rust
       - run: pnpm install --frozen-lockfile
-      - name: Dump the corpus (a, in place, with the front tap)
+      # Both dumps start from the same clean tree (dump a writes dist/ into the
+      # workspace), so the copy for b is taken before a runs.
+      - name: Copy the clean checkout for dump b
         run: |
           mkdir -p "$RUNNER_TEMP"
-          node scripts/oracle/corpus.mjs --dump --out "$RUNNER_TEMP/dump-a" --front-tap "$RUNNER_TEMP/front-tap"
-      - name: Dump the corpus (b, from a copy at another path)
-        run: |
           cp -a "$GITHUB_WORKSPACE" "$RUNNER_TEMP/copy"
+      - name: Dump the corpus (a, in place, with the front tap)
+        run: node scripts/oracle/corpus.mjs --dump --out "$RUNNER_TEMP/dump-a" --front-tap "$RUNNER_TEMP/front-tap"
+      - name: Dump the corpus (b, from the copy at another path)
+        run: |
           cd "$RUNNER_TEMP/copy"
           node scripts/oracle/corpus.mjs --dump --out "$RUNNER_TEMP/dump-b"
       - name: The two dumps are identical
@@ -108,4 +114,6 @@ jobs:
       - name: Require a changeset when a published package changes
         env:
           HEAD_REF: ${{ github.head_ref }}
-        run: git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" | node scripts/require-changeset.mjs
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: git diff --name-only "$BASE...$HEAD" | node scripts/require-changeset.mjs
