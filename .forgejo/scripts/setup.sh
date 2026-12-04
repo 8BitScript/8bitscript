@@ -35,7 +35,10 @@ node() {
   fi
   ver=$(sed -n 's/.*"packageManager": *"pnpm@\([^"]*\)".*/\1/p' package.json)
   command node --version
-  npm install -g --silent "pnpm@$ver"
+  # pnpm 12 ships its native binary through an install script; npm skips
+  # install scripts of global packages unless told, and the bare wrapper left
+  # behind cannot be spawned from node (ENOEXEC), which test:ci does.
+  npm install -g --silent --allow-scripts=pnpm "pnpm@$ver"
   pnpm --version
 }
 
@@ -45,14 +48,20 @@ rust() {
   fi
   export PATH="$HOME/.cargo/bin:$PATH"
   # rust-toolchain.toml pins the channel, components and targets.
-  rustup show active-toolchain || rustup toolchain install
+  rustup toolchain install
   cargo --version
 }
 
 nextest() {
   export PATH="$HOME/.cargo/bin:$PATH"
   command -v cargo-nextest >/dev/null && return 0
-  curl -fsSL https://get.nexte.st/latest/linux | tar -xzf - -C "$HOME/.cargo/bin"
+  case "$(uname -m)" in
+    x86_64) url=https://get.nexte.st/latest/linux ;;
+    aarch64) url=https://get.nexte.st/latest/linux-arm ;;
+    *) echo "unsupported CPU: $(uname -m)"; exit 1 ;;
+  esac
+  mkdir -p "$HOME/.cargo/bin"
+  curl -fsSL "$url" | tar -xzf - -C "$HOME/.cargo/bin"
 }
 
 for step in "$@"; do "$step"; done

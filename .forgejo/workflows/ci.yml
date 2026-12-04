@@ -17,7 +17,7 @@ concurrency:
 jobs:
   test:
     name: forgejo / test
-    runs-on: linux
+    runs-on: [linux, amd64]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -30,7 +30,7 @@ jobs:
 
   oracle:
     name: forgejo / oracle
-    runs-on: linux
+    runs-on: [linux, amd64]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -97,7 +97,7 @@ jobs:
   changeset:
     name: forgejo / changeset
     if: github.event_name == 'pull_request'
-    runs-on: linux
+    runs-on: [linux, amd64]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
