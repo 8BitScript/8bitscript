@@ -1,0 +1,111 @@
+# Shadow copy of the test jobs in .github/workflows/ci.yml, run by Forgejo
+# Actions on the Forgejo mirror. Nothing depends on it. No secrets, no
+# publishing, no deploys. Jobs are prefixed "forgejo" to tell them apart.
+# Artifacts are not used (upload-artifact v4 does not run on Forgejo), so the
+# oracle dump, the second dump and the Rust compare share one job.
+name: Forgejo CI
+
+on:
+  pull_request:
+  push:
+    branches: [trunk]
+
+concurrency:
+  group: forgejo-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: forgejo / test
+    runs-on: linux
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: .forgejo/scripts/setup.sh base node
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm run test:ci
+
+  oracle:
+    name: forgejo / oracle
+    runs-on: linux
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: .forgejo/scripts/setup.sh base node rust
+      - run: pnpm install --frozen-lockfile
+      - name: Dump the corpus (a, in place, with the front tap)
+        run: |
+          mkdir -p "$RUNNER_TEMP"
+          node scripts/oracle/corpus.mjs --dump --out "$RUNNER_TEMP/dump-a" --front-tap "$RUNNER_TEMP/front-tap"
+      - name: Dump the corpus (b, from a copy at another path)
+        run: |
+          cp -a "$GITHUB_WORKSPACE" "$RUNNER_TEMP/copy"
+          cd "$RUNNER_TEMP/copy"
+          node scripts/oracle/corpus.mjs --dump --out "$RUNNER_TEMP/dump-b"
+      - name: The two dumps are identical
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo xtask compare "$RUNNER_TEMP/dump-a" "$RUNNER_TEMP/dump-b"
+      - name: Clone the pinned games
+        run: |
+          mkdir "$RUNNER_TEMP/games"
+          jq -r '.games[] | [.name, .repo, .sha] | @tsv' oracle/corpus.json | while IFS=$'\t' read -r name repo sha; do
+            git init -q "$RUNNER_TEMP/games/$name"
+            git -C "$RUNNER_TEMP/games/$name" fetch -q --depth 1 "https://github.com/$repo.git" "$sha"
+            git -C "$RUNNER_TEMP/games/$name" checkout -q --detach FETCH_HEAD
+          done
+      - name: Dump the Rust front end
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          games=()
+          for dir in "$RUNNER_TEMP"/games/*; do
+            games+=(--game "$(basename "$dir")=$dir")
+          done
+          cargo xtask front-dump "$RUNNER_TEMP/rust" --toolchain "$GITHUB_WORKSPACE" "${games[@]}" --builds "$RUNNER_TEMP/front-tap" --release-of "$RUNNER_TEMP/dump-a" 2>&1 | tail -n 40
+          exit "${PIPESTATUS[0]}"
+      - name: Compare with the JS dump
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          status=0
+          cargo xtask compare "$RUNNER_TEMP/dump-a" "$RUNNER_TEMP/rust" --stages tokens,ast,module-ir,diagnostics --divergences oracle/divergences.toml > "$RUNNER_TEMP/compare.txt" || status=$?
+          grep -m 40 ERROR "$RUNNER_TEMP/compare.txt" || true
+          tail -n 1 "$RUNNER_TEMP/compare.txt"
+          exit "$status"
+      - name: Build the native backend from the dump
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          games=()
+          for dir in "$RUNNER_TEMP"/games/*; do
+            games+=(--game "$(basename "$dir")=$dir")
+          done
+          cargo xtask pilot "$RUNNER_TEMP/dump-a" --out "$RUNNER_TEMP/pilot" --toolchain "$GITHUB_WORKSPACE" "${games[@]}" 2>&1 | tail -n 5
+          exit "${PIPESTATUS[0]}"
+      - name: Compare the backend stages with the JS dump
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          status=0
+          cargo xtask compare "$RUNNER_TEMP/dump-a" "$RUNNER_TEMP/pilot" --stages link,bytes,size-report,error --exclude '*/web' --exclude '*/release/*.wasm' --divergences oracle/divergences.toml > "$RUNNER_TEMP/pilot-compare.txt" || status=$?
+          grep -m 40 ERROR "$RUNNER_TEMP/pilot-compare.txt" || true
+          tail -n 1 "$RUNNER_TEMP/pilot-compare.txt"
+          exit "$status"
+
+  changeset:
+    name: forgejo / changeset
+    if: github.event_name == 'pull_request'
+    runs-on: linux
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: .forgejo/scripts/setup.sh base node
+      - name: Require a changeset when a published package changes
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}" | node scripts/require-changeset.mjs
