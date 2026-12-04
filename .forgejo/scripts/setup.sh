@@ -38,7 +38,11 @@ node() {
   # pnpm 12 ships its native binary through an install script; npm skips
   # install scripts of global packages unless told, and the bare wrapper left
   # behind cannot be spawned from node (ENOEXEC), which test:ci does.
-  npm install -g --silent --allow-scripts=pnpm "pnpm@$ver"
+  # Outside /usr/local/bin: the vscode tests assume pnpm is not in that fixed
+  # fallback directory, as on GitHub's runners.
+  npm install -g --silent --allow-scripts=pnpm --prefix /opt/pnpm "pnpm@$ver"
+  export PATH="/opt/pnpm/bin:$PATH"
+  [ -z "${GITHUB_PATH:-}" ] || echo /opt/pnpm/bin >> "$GITHUB_PATH"
   pnpm --version
 }
 
