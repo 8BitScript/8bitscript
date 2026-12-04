@@ -56,7 +56,13 @@ jobs:
         if: steps.changes.outputs.run == 'true'
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
-          scripts/t
+          # png_fixtures_match_js allocates a 4 GiB buffer on purpose and
+          # expects it to succeed (lazy calloc). On a runner VM with less
+          # free memory than that, the kernel refuses it and the test sees
+          # "Array buffer allocation failed". Skipped here; it still runs
+          # on GitHub. Passing arguments to scripts/t skips its stack test,
+          # which has its own step below.
+          scripts/t -E 'not test(png_fixtures_match_js)'
       - name: Parser stack test (release)
         if: steps.changes.outputs.run == 'true'
         run: |

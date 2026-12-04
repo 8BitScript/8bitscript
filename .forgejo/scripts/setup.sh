@@ -8,9 +8,9 @@ export DEBIAN_FRONTEND=noninteractive
 
 base() {
   command -v git >/dev/null && command -v curl >/dev/null && command -v jq >/dev/null \
-    && command -v cc >/dev/null && command -v xz >/dev/null && return 0
+    && command -v cc >/dev/null && command -v xz >/dev/null && command -v xdg-open >/dev/null && return 0
   apt-get update -qq
-  apt-get install -y -qq --no-install-recommends ca-certificates curl git jq xz-utils build-essential
+  apt-get install -y -qq --no-install-recommends ca-certificates curl git jq xz-utils build-essential xdg-utils
 }
 
 node() {
