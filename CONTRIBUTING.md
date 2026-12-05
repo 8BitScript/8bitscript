@@ -20,8 +20,8 @@ is pointed at the published tag after npm succeeds (see
 [`.github/AGENTS.md`](.github/AGENTS.md#the-release-branch)).
 
 A branch with no open PR pointing at it is not work in progress, it's
-litter — merged branches should already be gone (`gh pr merge --delete-branch`
-handles that), and anything else with no PR gets deleted on sight during
+litter — merged branches should already be gone (they are deleted after
+the merge), and anything else with no PR gets deleted on sight during
 cleanup, without warning. Don't push work you want kept without opening
 a PR for it.
 
@@ -54,8 +54,10 @@ gh pr create --base trunk
 (No `gh`? Push the branch, then open
 <https://github.com/8BitScript/8bitscript/pull/new/your-branch-name> in
 a browser and click through the same form.) CI runs automatically on
-the PR. Once it's green, merge it — either with `gh pr merge --squash
---delete-branch` or the "Squash and merge" button on the PR page.
+the PR. Once it's green, the maintainer merges it with a merge commit
+(not a squash or rebase), and the branch is deleted afterwards. The
+merge button on GitHub is switched off for `trunk`, so don't use
+`gh pr merge` either.
 
 The CI workflow runs `pnpm run test:ci`, not `pnpm test`: it excludes
 `atari8`, `c128`, `c64`, `cx16`, `pet`, and `pointer`, whose tests boot
