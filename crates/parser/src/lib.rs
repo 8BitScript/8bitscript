@@ -18,10 +18,12 @@ mod bx;
 mod expr;
 mod matching;
 mod stmt;
+mod tests;
 mod types;
 
 pub use bx::normalize_bx_text;
 pub use stmt::{MIGRATE_RELEASE, old_syntax_message};
+pub use tests::strip_tests;
 
 use std::collections::HashSet;
 
@@ -63,7 +65,12 @@ pub fn parse(tokens: &[Token], text: &str, file: &str, options: &Options) -> Par
         .collect();
     let mut parser = Parser::new(kept, &units, file);
     parser.bx = options.source_kind == Some(SourceKind::Bx);
-    let body = parser.parse_program();
+    let mut body = parser.parse_program();
+    if parser.too_deep {
+        tests::convert(&mut body, file, &mut Vec::new());
+    } else {
+        tests::convert(&mut body, file, &mut parser.diagnostics);
+    }
     let mut ast = Node::new(0, utf16_len(text), NodeKind::Program { body });
     number_nodes(&mut ast);
     Parsed {
@@ -94,6 +101,9 @@ pub(crate) struct Parser<'a> {
     pub(crate) use_skipped: bool,
     /// Parsing a `.8bx` file.
     pub(crate) bx: bool,
+    /// Inside a test function, a `#[cfg(test)]` module or a `*.test.8bs` file, where
+    /// `assert!` and `panic!` are statements.
+    pub(crate) test_scope: bool,
 }
 
 pub(crate) fn tok_end(t: &Token) -> u32 {
@@ -150,6 +160,7 @@ impl<'a> Parser<'a> {
             eof: 0,
             use_skipped: false,
             bx: false,
+            test_scope: file.ends_with(".test.8bs"),
         }
     }
 

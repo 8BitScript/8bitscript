@@ -112,11 +112,215 @@ fn e11_match_in_expression() {
 }
 
 #[test]
-fn e12_macros_and_tests() {
-    let text = "tests come with '8bs test'";
-    exact("assert!(a);", &[text]);
-    exact("#[test]\nfn t() {}", &[text]);
-    exact("#[cfg(test)]\nfn t() {}", &[text]);
+fn e12_macros() {
+    // A macro where a value is wanted is still E12.
+    exact("let a = assert!(a);", &["tests come with '8bs test'"]);
+}
+
+const E12_MACRO: &str = "tests come with '8bs test'";
+
+fn macros_of(text: &str) -> Vec<(String, Option<String>)> {
+    let parsed = parse_text(text);
+    nodes(&parsed.ast)
+        .into_iter()
+        .filter_map(|n| match &n.kind {
+            syntax::NodeKind::Assert { message, .. } => {
+                Some(("Assert".to_string(), message.clone()))
+            }
+            syntax::NodeKind::Fail { message } => Some(("Fail".to_string(), message.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn macros_parse_to_assert_and_fail_in_tests() {
+    clean("#[test]\nfn t() { assert!(1 < 2); assert!(true, \"m\"); }");
+    clean("#[test]\nfn t() { assert_eq!(1, 2); assert_ne!(1, 2, \"m\"); }");
+    clean("#[test]\nfn t() { panic!(); panic!(\"boom\"); }");
+    assert_eq!(
+        macros_of("#[test]\nfn t() { assert!(a); assert!(b, \"m\"); panic!(\"x\"); panic!(); }"),
+        [
+            ("Assert".to_string(), None),
+            ("Assert".to_string(), Some("m".to_string())),
+            ("Fail".to_string(), Some("x".to_string())),
+            ("Fail".to_string(), None),
+        ]
+    );
+}
+
+#[test]
+fn assert_eq_is_an_equality_assert() {
+    let t = tree("#[test]\nfn t() { assert_eq!(a, b); }");
+    let text = t.to_string();
+    assert!(text.contains(r#""type":"Assert""#), "{text}");
+    assert!(text.contains(r#""operator":"==""#), "{text}");
+    let t = tree("#[test]\nfn t() { assert_ne!(a, b); }");
+    assert!(t.to_string().contains(r#""operator":"!=""#));
+}
+
+#[test]
+fn macro_shapes() {
+    exact(
+        "#[test]\nfn t() { assert!(); }",
+        &["'assert!' takes a condition and an optional message"],
+    );
+    exact(
+        "#[test]\nfn t() { assert_eq!(1); }",
+        &["'assert_eq!' takes two values and an optional message"],
+    );
+    exact(
+        "#[test]\nfn t() { panic!(1, 2); }",
+        &["'panic!' takes an optional message"],
+    );
+    exact(
+        "#[test]\nfn t() { assert!(a, b); }",
+        &["the message of 'assert!' is a string literal"],
+    );
+}
+
+#[test]
+fn macros_outside_a_test_are_reported() {
+    exact("fn f() { assert!(a); }", &[E12_MACRO]);
+    exact("assert!(a);", &[E12_MACRO]);
+    exact("fn f() { if (a) { panic!(\"x\"); } }", &[E12_MACRO]);
+    clean("#[cfg(test)]\nmod tests { fn helper() { assert!(a); } }");
+}
+
+#[test]
+fn macros_in_a_test_file_are_legal_anywhere() {
+    let text = "fn helper() { assert!(a); }";
+    let lexed = lexer::tokenize(text, "a.test.8bs", &lexer::Options::default());
+    let parsed = parser::parse(
+        &lexed.tokens,
+        text,
+        "a.test.8bs",
+        &parser::Options::default(),
+    );
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+}
+
+#[test]
+fn a_function_named_assert_stays_a_call() {
+    clean("fn assert(a: bool) {}\nfn f() { assert(true); }");
+    assert_eq!(
+        macros_of("fn assert(a: bool) {}\nfn f() { assert(true); }"),
+        []
+    );
+}
+
+const M1: &str = "'#[test]' goes on a top-level 'fn' or a 'fn' inside '#[cfg(test)] mod'";
+const M2: &str = "a test function takes no parameters and returns nothing";
+const M3: &str = "'#[cfg(test)]' goes on a top-level 'mod'";
+const M4: &str = "'#[test]' takes one string: the test's name";
+const M5: &str = "a test function is not 'pub'";
+const M6: &str = "a test function takes no other attributes";
+
+fn test_decls(text: &str) -> Vec<(String, u32, u32)> {
+    let parsed = parse_text(text);
+    nodes(&parsed.ast)
+        .into_iter()
+        .filter_map(|n| match &n.kind {
+            syntax::NodeKind::TestDecl { name, .. } => Some((name.clone(), n.start, n.length)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn test_functions_become_test_declarations() {
+    clean("#[test]\nfn t() {}");
+    assert_eq!(
+        test_decls("#[test]\nfn adds_two() {}"),
+        [("adds two".to_string(), 0, 24)]
+    );
+    assert_eq!(
+        test_decls("#[test(\"named\")]\nfn t() { }"),
+        [("named".to_string(), 0, 27)]
+    );
+    clean("#[test(\"named\")]\nfn t() {}");
+    clean("#[cfg(test)]\nmod tests { #[test] fn a() {} #[test] fn b() {} }");
+    assert_eq!(
+        test_decls("#[cfg(test)]\nmod tests { #[test] fn a_b() {} }").len(),
+        1
+    );
+}
+
+#[test]
+fn m1_test_on_anything_else() {
+    exact("#[test]\nlet x = 1;", &[M1]);
+    exact("#[test]\nmod m { fn f() {} }", &[M1]);
+    exact("mod m { #[test] fn f() {} }", &[M1]);
+    exact("fn f() {\n#[test]\nlet x = 1;\n}", &[M1]);
+    assert!(test_decls("mod m { #[test] fn f() {} }").is_empty());
+}
+
+#[test]
+fn m2_parameters_or_return_type() {
+    exact("#[test]\nfn t(a: u8) {}", &[M2]);
+    exact("#[test]\nfn t() -> u8 { return 1; }", &[M2]);
+    assert!(test_decls("#[test]\nfn t(a: u8) {}").is_empty());
+}
+
+#[test]
+fn m3_cfg_test_elsewhere() {
+    exact("#[cfg(test)]\nfn t() {}", &[M3]);
+    exact("#[cfg(test)]\nlet x = 1;", &[M3]);
+    exact("mod m { #[cfg(test)] fn f() {} }", &[M3]);
+    exact("#[cfg(test)]\nmod tests { #[cfg(test)] fn f() {} }", &[M3]);
+}
+
+#[test]
+fn m4_test_takes_one_string() {
+    exact("#[test(1)]\nfn t() {}", &[M4]);
+    exact("#[test(\"a\", \"b\")]\nfn t() {}", &[M4]);
+    exact("#[test(a)]\nfn t() {}", &[M4]);
+}
+
+#[test]
+fn m5_test_is_not_pub() {
+    exact("#[test]\npub fn t() {}", &[M5]);
+}
+
+#[test]
+fn m6_no_other_attributes() {
+    exact("#[test]\n#[inline]\nfn t() {}", &[M6]);
+    exact("#[cfg(test)]\n#[test]\nfn t() {}", &[M6]);
+}
+
+#[test]
+fn test_checks_run_in_the_order_m6_m4_m2_m5() {
+    exact("#[test(1)]\n#[inline]\npub fn t(a: u8) {}", &[M6]);
+    exact("#[test(1)]\npub fn t(a: u8) {}", &[M4]);
+    exact("#[test]\npub fn t(a: u8) {}", &[M2]);
+}
+
+#[test]
+fn test_message_spans_are_the_attribute() {
+    let parsed = parse_text("let a = 1;\n#[test]\nfn t(a: u8) {}");
+    assert_eq!(parsed.diagnostics.len(), 1);
+    let d = &parsed.diagnostics[0];
+    assert_eq!((d.start, d.length), (11, 7));
+}
+
+#[test]
+fn test_stays_an_ordinary_word() {
+    clean("let test = 1;");
+    clean("test(x);");
+    clean("fn test() {}");
+}
+
+#[test]
+fn strip_tests_removes_tests_and_test_mods() {
+    let mut parsed = parse_text(
+        "fn keep() {}\n#[test]\nfn a() {}\n#[cfg(test)]\nmod tests { #[test] fn x() {} }\nmod real { fn f() {} }",
+    );
+    parser::strip_tests(&mut parsed.ast);
+    let syntax::NodeKind::Program { body } = &parsed.ast.kind else {
+        panic!("not a program");
+    };
+    let kinds: Vec<&str> = body.iter().map(|n| n.type_name()).collect();
+    assert_eq!(kinds, ["FunctionDeclaration", "NamespaceDeclaration"]);
 }
 
 #[test]

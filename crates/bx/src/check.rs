@@ -479,7 +479,10 @@ fn entries(n: &Node) -> Vec<(&'static str, &Node)> {
             many(&mut out, "typeArguments", type_arguments)
         }
         NodeKind::Decorator { args, .. } => many(&mut out, "args", args),
-        NodeKind::BreakStatement {}
+        NodeKind::TestDecl { body, .. } => out.push(("body", body)),
+        NodeKind::Assert { test, .. } => out.push(("test", &**test)),
+        NodeKind::Fail { .. }
+        | NodeKind::BreakStatement {}
         | NodeKind::ContinueStatement {}
         | NodeKind::BxText { .. }
         | NodeKind::AsmBlock { .. }

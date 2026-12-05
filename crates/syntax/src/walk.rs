@@ -212,7 +212,10 @@ macro_rules! child_fn {
                     Slot::add(type_arguments, &mut out);
                 }
                 NodeKind::Decorator { args, .. } => Slot::add(args, &mut out),
-                NodeKind::BreakStatement {}
+                NodeKind::TestDecl { body, .. } => Slot::add(body, &mut out),
+                NodeKind::Assert { test, .. } => Slot::add(test, &mut out),
+                NodeKind::Fail { .. }
+                | NodeKind::BreakStatement {}
                 | NodeKind::ContinueStatement {}
                 | NodeKind::BxText { .. }
                 | NodeKind::AsmBlock { .. }
